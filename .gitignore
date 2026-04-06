@@ -1,0 +1,43 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+
+# C extensions
+*.so
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints
+
+# VS Code settings
+.vscode/
+
+# Environment files
+.env
+.venv/
+venv/
+ENV/
+
+# Dataset folders (do not track heavy data)
+brain_mri_dataset/
+chest_xray_dataset/
+
+# Model weights or pretrained models (if large)
+models/pretrained/
+
+# Uploaded/generated images and reports
+static/uploads/
+static/reports/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Log files
+*.log
+
+# Ignore Python egg files
+*.egg-info/
+
+debug.log
+
+# Do not ignore source code, configs, or docs!

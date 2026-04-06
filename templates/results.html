@@ -1,0 +1,313 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="results-container">
+
+    <!-- Results Header -->
+    <div class="results-header">
+        <div class="results-header-content">
+            <div class="results-badge">
+                <i class="fas fa-{{ 'brain' if scan_type == 'brain_mri' else 'lungs' }}"></i>
+                {{ 'Brain MRI' if scan_type == 'brain_mri' else 'Chest X-Ray' }} Analysis
+            </div>
+            <h1>Analysis Results</h1>
+            <p>Session: {{ session_id }}</p>
+        </div>
+        <div class="results-actions">
+            <a href="/download_report/{{ report_filename }}" class="btn-download">
+                <i class="fas fa-file-pdf"></i>
+                Download PDF Report
+            </a>
+            <a href="/" class="btn-new">
+                <i class="fas fa-plus"></i>
+                New Analysis
+            </a>
+        </div>
+    </div>
+
+    <!-- Prediction Card -->
+    {% if prediction %}
+    <div class="prediction-card {{ 'prediction-normal' if 'NORMAL' in prediction.class.upper() else 'prediction-abnormal' }}">
+        <div class="prediction-icon">
+            <i class="fas fa-{{ 'check-circle' if 'NORMAL' in prediction.class.upper() else 'exclamation-triangle' }}"></i>
+        </div>
+        <div class="prediction-info">
+            <h2>{{ prediction.class }}</h2>
+            <div class="confidence-bar">
+                <div class="confidence-fill" style="width: {{ (prediction.confidence * 100)|round(1) }}%"></div>
+            </div>
+            <p class="confidence-text">Confidence: {{ (prediction.confidence * 100)|round(1) }}%</p>
+            {% if prediction.note %}
+            <p class="prediction-note"><i class="fas fa-info-circle"></i> {{ prediction.note }}</p>
+            {% endif %}
+        </div>
+        <div class="prediction-probs">
+            {% for cls, prob in prediction.probabilities.items() %}
+            <div class="prob-item">
+                <span class="prob-label">{{ cls }}</span>
+                <div class="prob-bar-wrapper">
+                    <div class="prob-bar" style="width: {{ (prob * 100)|round(1) }}%"></div>
+                </div>
+                <span class="prob-value">{{ (prob * 100)|round(1) }}%</span>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Image Gallery -->
+    <div class="results-section">
+        <h2 class="section-title"><i class="fas fa-images"></i> Image Processing</h2>
+
+        <div class="image-tabs">
+            <button class="tab-btn active" onclick="showTab('preprocessing')">Preprocessing</button>
+            <button class="tab-btn" onclick="showTab('segmentation')">Segmentation</button>
+            <button class="tab-btn" onclick="showTab('heatmap')">Heatmap</button>
+            <button class="tab-btn" onclick="showTab('individual')">Individual Images</button>
+        </div>
+
+        <div class="tab-content active" id="tab-preprocessing">
+            <div class="image-grid single">
+                {% if images.preprocessing_comparison %}
+                <div class="image-card full-width">
+                    <img src="{{ url_for('static', filename=images.preprocessing_comparison) }}" alt="Preprocessing Comparison"
+                         onclick="openLightbox(this.src)">
+                    <p class="image-label">Preprocessing Pipeline Results</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="tab-content" id="tab-segmentation">
+            <div class="image-grid single">
+                {% if images.segmentation_comparison %}
+                <div class="image-card full-width">
+                    <img src="{{ url_for('static', filename=images.segmentation_comparison) }}" alt="Segmentation Comparison"
+                         onclick="openLightbox(this.src)">
+                    <p class="image-label">Segmentation Methods Comparison</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="tab-content" id="tab-heatmap">
+            <div class="image-grid two-col">
+                {% if images.original %}
+                <div class="image-card">
+                    <img src="{{ url_for('static', filename=images.original) }}" alt="Original"
+                         onclick="openLightbox(this.src)">
+                    <p class="image-label">Original Image</p>
+                </div>
+                {% endif %}
+                {% if images.heatmap %}
+                <div class="image-card">
+                    <img src="{{ url_for('static', filename=images.heatmap) }}" alt="Heatmap"
+                         onclick="openLightbox(this.src)">
+                    <p class="image-label">Intensity Heatmap Overlay</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="tab-content" id="tab-individual">
+            <div class="image-grid">
+                {% for name, path in images.items() %}
+                {% if name not in ['report', 'preprocessing_comparison', 'segmentation_comparison', 'histogram', 'feature_radar'] and not name.startswith('seg_roi_info') %}
+                <div class="image-card">
+                    <img src="{{ url_for('static', filename=path) }}" alt="{{ name }}"
+                         onclick="openLightbox(this.src)">
+                    <p class="image-label">{{ name|replace('_', ' ')|title }}</p>
+                </div>
+                {% endif %}
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <!-- ROI Information -->
+    {% if roi_info %}
+    <div class="results-section">
+        <h2 class="section-title"><i class="fas fa-crosshairs"></i> Region of Interest</h2>
+        <div class="roi-grid">
+            <div class="roi-stat">
+                <div class="roi-stat-value">{{ roi_info.x }}, {{ roi_info.y }}</div>
+                <div class="roi-stat-label">Location (x, y)</div>
+            </div>
+            <div class="roi-stat">
+                <div class="roi-stat-value">{{ roi_info.w }} × {{ roi_info.h }}</div>
+                <div class="roi-stat-label">Size (W × H px)</div>
+            </div>
+            <div class="roi-stat">
+                <div class="roi-stat-value">{{ "%.0f"|format(roi_info.area) }}</div>
+                <div class="roi-stat-label">Area (px²)</div>
+            </div>
+            <div class="roi-stat">
+                <div class="roi-stat-value">{{ "%.1f"|format(roi_info.perimeter) }}</div>
+                <div class="roi-stat-label">Perimeter (px)</div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Charts -->
+    <div class="results-section">
+        <h2 class="section-title"><i class="fas fa-chart-line"></i> Analysis Charts</h2>
+        <div class="charts-grid">
+            {% if images.histogram %}
+            <div class="chart-card">
+                <img src="{{ url_for('static', filename=images.histogram) }}" alt="Histogram"
+                     onclick="openLightbox(this.src)">
+                <p class="image-label">Pixel Intensity Distribution</p>
+            </div>
+            {% endif %}
+            {% if images.feature_radar %}
+            <div class="chart-card">
+                <img src="{{ url_for('static', filename=images.feature_radar) }}" alt="Feature Radar"
+                     onclick="openLightbox(this.src)">
+                <p class="image-label">Feature Analysis Radar</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Feature Table -->
+    <div class="results-section">
+        <h2 class="section-title"><i class="fas fa-table"></i> Extracted Features</h2>
+
+        <div class="features-accordion">
+            <!-- Texture Features -->
+            <div class="accordion-item">
+                <button class="accordion-header" onclick="toggleAccordion(this)">
+                    <span><i class="fas fa-th"></i> Texture Features (GLCM)</span>
+                    <i class="fas fa-chevron-down accordion-arrow"></i>
+                </button>
+                <div class="accordion-body">
+                    <table class="features-table">
+                        <thead><tr><th>Feature</th><th>Value</th></tr></thead>
+                        <tbody>
+                            {% for key, value in features.items() %}
+                            {% if key.startswith('glcm_') %}
+                            <tr>
+                                <td>{{ key|replace('glcm_', '')|replace('_', ' ')|title }}</td>
+                                <td>{{ "%.6f"|format(value) if value is number else value }}</td>
+                            </tr>
+                            {% endif %}
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Shape Features -->
+            <div class="accordion-item">
+                <button class="accordion-header" onclick="toggleAccordion(this)">
+                    <span><i class="fas fa-shapes"></i> Shape Features</span>
+                    <i class="fas fa-chevron-down accordion-arrow"></i>
+                </button>
+                <div class="accordion-body">
+                    <table class="features-table">
+                        <thead><tr><th>Feature</th><th>Value</th></tr></thead>
+                        <tbody>
+                            {% for key, value in features.items() %}
+                            {% if key.startswith('shape_') %}
+                            <tr>
+                                <td>{{ key|replace('shape_', '')|replace('_', ' ')|title }}</td>
+                                <td>{{ "%.4f"|format(value) if value is number else value }}</td>
+                            </tr>
+                            {% endif %}
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Intensity Features -->
+            <div class="accordion-item">
+                <button class="accordion-header" onclick="toggleAccordion(this)">
+                    <span><i class="fas fa-adjust"></i> Intensity Features</span>
+                    <i class="fas fa-chevron-down accordion-arrow"></i>
+                </button>
+                <div class="accordion-body">
+                    <table class="features-table">
+                        <thead><tr><th>Feature</th><th>Value</th></tr></thead>
+                        <tbody>
+                            {% for key, value in features.items() %}
+                            {% if key.startswith('intensity_') %}
+                            <tr>
+                                <td>{{ key|replace('intensity_', '')|replace('_', ' ')|title }}</td>
+                                <td>{{ "%.4f"|format(value) if value is number else value }}</td>
+                            </tr>
+                            {% endif %}
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Download Section -->
+    <div class="download-section">
+        <div class="download-card">
+            <i class="fas fa-file-pdf download-icon"></i>
+            <h3>Download Full Analysis Report</h3>
+            <p>Comprehensive PDF report including all images, features, predictions, and clinical notes</p>
+            <a href="/download_report/{{ report_filename }}" class="btn-download-large">
+                <i class="fas fa-download"></i>
+                Download PDF Report
+            </a>
+        </div>
+    </div>
+
+</div>
+
+<!-- Lightbox -->
+<div class="lightbox" id="lightbox" onclick="closeLightbox()">
+    <img src="" alt="Full View" id="lightboxImage">
+    <button class="lightbox-close"><i class="fas fa-times"></i></button>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+    // Tab switching
+    function showTab(tabName) {
+        document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
+        document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+        document.getElementById('tab-' + tabName).classList.add('active');
+        event.target.classList.add('active');
+    }
+
+    // Accordion
+    function toggleAccordion(header) {
+        const item = header.parentElement;
+        const isActive = item.classList.contains('active');
+        // Close all
+        document.querySelectorAll('.accordion-item').forEach(ai => ai.classList.remove('active'));
+        if (!isActive) item.classList.add('active');
+    }
+
+    // Lightbox
+    function openLightbox(src) {
+        document.getElementById('lightboxImage').src = src;
+        document.getElementById('lightbox').classList.add('active');
+    }
+    function closeLightbox() {
+        document.getElementById('lightbox').classList.remove('active');
+    }
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeLightbox();
+    });
+
+    // Animate confidence bar
+    setTimeout(() => {
+        document.querySelectorAll('.confidence-fill, .prob-bar').forEach(bar => {
+            bar.style.transition = 'width 1.5s cubic-bezier(0.4, 0, 0.2, 1)';
+        });
+    }, 300);
+
+    // Auto-open first accordion
+    document.querySelector('.accordion-item')?.classList.add('active');
+</script>
+{% endblock %}

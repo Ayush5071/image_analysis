@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="hero-section">
+    <div class="hero-content">
+        <div class="hero-badge">AI-Powered Medical Imaging</div>
+        <h1 class="hero-title">
+            Medical Image<br>
+            <span class="gradient-text">Analysis System</span>
+        </h1>
+        <p class="hero-subtitle">
+            Advanced deep learning and computer vision for automated medical image analysis.
+            Upload Brain MRI or Chest X-ray scans for instant preprocessing, segmentation,
+            feature extraction, classification, and downloadable reports.
+        </p>
+    </div>
+</div>
+
+<section class="upload-section" id="upload">
+    <div class="section-header">
+        <h2><i class="fas fa-cloud-upload-alt"></i> Upload Medical Scan</h2>
+        <p>Choose your scan type and upload an image for analysis</p>
+    </div>
+
+    <form action="/analyze" method="POST" enctype="multipart/form-data" id="uploadForm">
+        <!-- Scan Type Selection -->
+        <div class="scan-type-selector">
+            <label class="scan-type-card" id="card-brain_mri">
+                <input type="radio" name="scan_type" value="brain_mri" class="scan-radio">
+                <div class="scan-card-inner">
+                    <div class="scan-icon brain-icon">
+                        <i class="fas fa-brain"></i>
+                    </div>
+                    <h3>Brain MRI</h3>
+                    <p>Detect tumors, lesions, and abnormalities in brain MRI scans</p>
+                    <div class="model-badge {{ 'badge-ready' if models_status.brain_mri else 'badge-pending' }}">
+                        <i class="fas fa-{{ 'check-circle' if models_status.brain_mri else 'clock' }}"></i>
+                        {{ 'Model Ready' if models_status.brain_mri else 'Analysis Mode' }}
+                    </div>
+                </div>
+            </label>
+
+            <label class="scan-type-card" id="card-chest_xray">
+                <input type="radio" name="scan_type" value="chest_xray" class="scan-radio" checked>
+                <div class="scan-card-inner">
+                    <div class="scan-icon xray-icon">
+                        <i class="fas fa-lungs"></i>
+                    </div>
+                    <h3>Chest X-Ray</h3>
+                    <p>Detect pneumonia and other lung abnormalities in chest X-ray images</p>
+                    <div class="model-badge {{ 'badge-ready' if models_status.chest_xray else 'badge-pending' }}">
+                        <i class="fas fa-{{ 'check-circle' if models_status.chest_xray else 'clock' }}"></i>
+                        {{ 'Model Ready' if models_status.chest_xray else 'Analysis Mode' }}
+                    </div>
+                </div>
+            </label>
+        </div>
+
+        <!-- File Upload -->
+        <div class="upload-zone" id="dropZone">
+            <input type="file" name="image" id="fileInput" accept=".png,.jpg,.jpeg,.tif,.tiff,.bmp,.dcm" required hidden>
+            <div class="upload-content" id="uploadContent">
+                <div class="upload-icon-wrapper">
+                    <i class="fas fa-cloud-upload-alt upload-main-icon"></i>
+                </div>
+                <h3>Drag & Drop your scan here</h3>
+                <p>or <span class="upload-browse">browse files</span></p>
+                <p class="upload-hint">Supports: PNG, JPG, JPEG, TIF, TIFF, BMP</p>
+            </div>
+            <div class="upload-preview" id="uploadPreview" style="display:none;">
+                <img id="previewImage" src="" alt="Preview">
+                <div class="preview-info">
+                    <p id="fileName"></p>
+                    <button type="button" class="btn-remove" onclick="removeFile()">
+                        <i class="fas fa-times"></i> Remove
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Submit -->
+        <button type="submit" class="btn-analyze" id="analyzeBtn" disabled>
+            <i class="fas fa-microscope"></i>
+            <span>Analyze Image</span>
+            <div class="btn-shine"></div>
+        </button>
+    </form>
+</section>
+
+<!-- Features Section -->
+<section class="features-section">
+    <div class="section-header">
+        <h2><i class="fas fa-cogs"></i> Analysis Pipeline</h2>
+        <p>Comprehensive image analysis powered by advanced algorithms</p>
+    </div>
+
+    <div class="features-grid">
+        <div class="feature-card">
+            <div class="feature-icon"><i class="fas fa-magic"></i></div>
+            <h3>Preprocessing</h3>
+            <p>Gaussian & median filtering, CLAHE enhancement, denoising, sharpening</p>
+        </div>
+        <div class="feature-card">
+            <div class="feature-icon"><i class="fas fa-cut"></i></div>
+            <h3>Segmentation</h3>
+            <p>Otsu/adaptive thresholding, Canny edges, watershed, ROI detection</p>
+        </div>
+        <div class="feature-card">
+            <div class="feature-icon"><i class="fas fa-chart-bar"></i></div>
+            <h3>Feature Extraction</h3>
+            <p>GLCM texture, shape analysis, intensity statistics & histogram</p>
+        </div>
+        <div class="feature-card">
+            <div class="feature-icon"><i class="fas fa-robot"></i></div>
+            <h3>Classification</h3>
+            <p>VGG16 transfer learning for X-rays, custom CNN for brain MRI</p>
+        </div>
+        <div class="feature-card">
+            <div class="feature-icon"><i class="fas fa-fire"></i></div>
+            <h3>Heatmap Analysis</h3>
+            <p>Intensity heatmap overlays highlighting regions of interest</p>
+        </div>
+        <div class="feature-card">
+            <div class="feature-icon"><i class="fas fa-file-pdf"></i></div>
+            <h3>PDF Reports</h3>
+            <p>Downloadable detailed analysis reports with all findings</p>
+        </div>
+    </div>
+</section>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const uploadContent = document.getElementById('uploadContent');
+    const uploadPreview = document.getElementById('uploadPreview');
+    const previewImage = document.getElementById('previewImage');
+    const fileName = document.getElementById('fileName');
+    const analyzeBtn = document.getElementById('analyzeBtn');
+    const uploadForm = document.getElementById('uploadForm');
+
+    // Click to browse
+    dropZone.addEventListener('click', (e) => {
+        if (e.target.closest('.btn-remove')) return;
+        fileInput.click();
+    });
+
+    // Drag events
+    ['dragenter', 'dragover'].forEach(evt => {
+        dropZone.addEventListener(evt, (e) => {
+            e.preventDefault();
+            dropZone.classList.add('drag-over');
+        });
+    });
+
+    ['dragleave', 'drop'].forEach(evt => {
+        dropZone.addEventListener(evt, (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('drag-over');
+        });
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        const files = e.dataTransfer.files;
+        if (files.length > 0) {
+            fileInput.files = files;
+            showPreview(files[0]);
+        }
+    });
+
+    fileInput.addEventListener('change', () => {
+        if (fileInput.files.length > 0) {
+            showPreview(fileInput.files[0]);
+        }
+    });
+
+    function showPreview(file) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            previewImage.src = e.target.result;
+            fileName.textContent = file.name + ' (' + (file.size / 1024).toFixed(1) + ' KB)';
+            uploadContent.style.display = 'none';
+            uploadPreview.style.display = 'flex';
+            analyzeBtn.disabled = false;
+        };
+        reader.readAsDataURL(file);
+    }
+
+    function removeFile() {
+        fileInput.value = '';
+        previewImage.src = '';
+        fileName.textContent = '';
+        uploadContent.style.display = 'flex';
+        uploadPreview.style.display = 'none';
+        analyzeBtn.disabled = true;
+    }
+
+    // Scan type card selection styling
+    document.querySelectorAll('.scan-radio').forEach(radio => {
+        radio.addEventListener('change', () => {
+            document.querySelectorAll('.scan-type-card').forEach(c => c.classList.remove('selected'));
+            radio.closest('.scan-type-card').classList.add('selected');
+        });
+        // Initialize
+        if (radio.checked) radio.closest('.scan-type-card').classList.add('selected');
+    });
+
+    // Form submit loading state
+    uploadForm.addEventListener('submit', () => {
+        analyzeBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Analyzing...</span>';
+        analyzeBtn.disabled = true;
+    });
+</script>
+{% endblock %}

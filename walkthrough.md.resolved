@@ -1,0 +1,340 @@
+# 🏥 Medical Image Analysis System — Complete Code Walkthrough
+
+This is a **Flask web app** that lets you upload a **Chest X-ray** or **Brain MRI** image and get back:
+1. Preprocessed/enhanced versions of the image
+2. Segmentation (finding regions of interest)
+3. Extracted numerical features (texture, shape, intensity)
+4. A classification prediction (Normal vs Abnormal)
+5. A downloadable PDF report
+
+---
+
+## Project Structure
+
+```
+image_analysis/
+├── app.py                          ← Web server (entry point)
+├── train.py                        ← Model training script
+├── requirements.txt
+│
+├── preprocessing/
+│   ├── __init__.py
+│   └── preprocess.py               ← Image cleaning/enhancement
+│
+├── segmentation/
+│   ├── __init__.py
+│   └── segment.py                  ← Thresholding, edges, ROI detection
+│
+├── models/
+│   ├── __init__.py
+│   ├── classifier.py               ← CNN model architectures + prediction
+│   ├── feature_extractor.py        ← GLCM, shape, intensity features
+│   └── pretrained/                 ← Saved model .pth files go here
+│
+├── utils/
+│   ├── visualization.py            ← Plots, histograms, heatmaps
+│   └── report_generator.py         ← PDF report generation
+│
+├── templates/                      ← HTML pages (Jinja2)
+│   ├── base.html
+│   ├── index.html                  ← Upload page
+│   └── results.html                ← Analysis results page
+│
+├── static/
+│   ├── css/
+│   ├── uploads/{session_id}/       ← Per-request processed images
+│   └── reports/                    ← Generated PDF reports
+│
+├── chest_xray_dataset/             ← Training data for Chest X-ray
+│   └── chest_xray/
+│       ├── train/   (NORMAL/ + PNEUMONIA/)
+│       ├── val/
+│       └── test/
+│
+└── brain_mri_dataset/              ← Training data for Brain MRI
+    └── kaggle_3m/
+        ├── TCGA_CS_4941_.../       ← Each patient folder has:
+        │   ├── image.tif           ←   MRI slices
+        │   └── image_mask.tif      ←   Corresponding masks
+        └── ... (110 patient folders)
+```
+
+---
+
+## How the Whole System Works (End-to-End)
+
+### The Two Modes of Operation
+
+```mermaid
+graph LR
+    A[You] -->|1. Train models| B[train.py]
+    A -->|2. Use the web app| C[app.py]
+    B -->|Saves .pth files| D[models/pretrained/]
+    C -->|Loads .pth files| D
+    C -->|Shows results| E[Browser at localhost:5000]
+```
+
+---
+
+## Part 1: Training the Model ([train.py](file:///d:/Desktop/image_analysis/train.py))
+
+> **When to run**: You run this **once** (or whenever you want to retrain) using:
+> ```
+> python train.py --model chest    # or brain, or all
+> ```
+
+### What happens when you train:
+
+#### Chest X-ray Model
+
+1. **Data loading**: Uses PyTorch's `ImageFolder` to load from `chest_xray_dataset/chest_xray/train/`, `val/`, `test/`. Each subfolder name (`NORMAL`, `PNEUMONIA`) becomes the class label automatically.
+
+2. **Data transforms** (from [classifier.py](file:///d:/Desktop/image_analysis/models/classifier.py#L99-L114)):
+   - Resizes all images to **224×224**
+   - During training: random flips, rotations, color jitter (data augmentation)
+   - Normalizes pixel values using ImageNet means/stds
+
+3. **Model architecture** — `ChestXrayModel` (from [classifier.py](file:///d:/Desktop/image_analysis/models/classifier.py#L21-L50)):
+   - Uses **VGG16 pretrained on ImageNet** (transfer learning)
+   - Freezes all early layers except the last 8 parameters
+   - Replaces the classifier head with: `Linear(25088→256) → ReLU → BatchNorm → Dropout(0.5) → Linear(256→128) → ReLU → Dropout(0.3) → Linear(128→2)`
+   - Output: 2 classes (NORMAL, PNEUMONIA)
+
+4. **Training loop** ([train.py](file:///d:/Desktop/image_analysis/train.py#L75-L141)):
+   - Optimizer: Adam (lr=1e-4)
+   - Loss: CrossEntropyLoss
+   - Scheduler: ReduceLROnPlateau (halves LR if val loss plateaus)
+   - Runs for **15 epochs**, saves the best model (highest validation accuracy)
+
+5. **Output**: Saves `chest_xray_model.pth` to `models/pretrained/`
+
+#### Brain MRI Model
+
+1. **Data loading** — custom `BrainMRIDataset` class ([train.py](file:///d:/Desktop/image_analysis/train.py#L34-L72)):
+   - Scans each `TCGA_*` patient folder for `.tif` files
+   - For each image, checks the corresponding `_mask.tif` file
+   - **If mask has any white pixels → label = 1 (ABNORMAL/tumor)**
+   - **If mask is all black → label = 0 (NORMAL)**
+   - Splits data 70/20/10 into train/val/test
+
+2. **Model architecture** — `BrainMRIModel` ([classifier.py](file:///d:/Desktop/image_analysis/models/classifier.py#L53-L84)):
+   - Custom CNN (not pretrained): 4 conv blocks with BatchNorm
+   - `Conv2d(3→32) → Conv2d(32→64) → Conv2d(64→128) → Conv2d(128→256) → AdaptiveAvgPool → FC layers`
+   - Trains for **20 epochs**
+
+3. **Output**: Saves `brain_mri_model.pth` to `models/pretrained/`
+
+> [!IMPORTANT]
+> **Where are trained models stored?** → `d:\Desktop\image_analysis\models\pretrained\`
+> If these `.pth` files don't exist, the app falls back to heuristic-based predictions.
+
+---
+
+## Part 2: The Web App (`app.py`)
+
+When you run `python app.py`, here's what happens:
+
+### Startup
+
+```mermaid
+graph TD
+    A[python app.py] --> B[load_models]
+    B --> C{chest_xray_model.pth exists?}
+    C -->|Yes| D[Load into GPU/CPU]
+    C -->|No| E[chest_model = None]
+    B --> F{brain_mri_model.pth exists?}
+    F -->|Yes| G[Load into GPU/CPU]
+    F -->|No| H[brain_model = None]
+    D & E & G & H --> I[Flask server starts on port 5000]
+```
+
+### When You Upload an Image to Analyze
+
+The `/analyze` route in [app.py](file:///d:/Desktop/image_analysis/app.py#L88-L243) runs a **6-step pipeline**:
+
+```mermaid
+graph TD
+    A[User uploads image + selects scan type] --> B[Save to static/uploads/SESSION_ID/]
+    B --> C["Step 1: PREPROCESSING"]
+    C --> D["Step 2: SEGMENTATION"]
+    D --> E["Step 3: FEATURE EXTRACTION"]
+    E --> F["Step 4: HEATMAP"]
+    F --> G["Step 5: CLASSIFICATION"]
+    G --> H["Step 6: PDF REPORT"]
+    H --> I[Render results.html]
+```
+
+---
+
+### Step 1: Preprocessing ([preprocess.py](file:///d:/Desktop/image_analysis/preprocessing/preprocess.py))
+
+**Purpose**: Clean the image, reduce noise, enhance contrast.
+
+The `preprocess_pipeline()` function takes the uploaded image and produces **7 variations**:
+
+| Output Key | What It Does | Why |
+|---|---|---|
+| `grayscale` | Converts to grayscale | Standard format for medical analysis |
+| `gaussian_blur` | Gaussian blur (5×5 kernel) | Removes high-frequency noise |
+| `median_filter` | Median blur (5×5) | Removes salt-and-pepper noise |
+| `bilateral_filter` | Bilateral filter | Smooths noise while **preserving edges** |
+| `denoised` | Non-local means denoising | Advanced noise removal |
+| `histogram_eq` | Histogram equalization | Makes contrast uniform |
+| `clahe` | CLAHE (adaptive histogram eq.) | **Best for medical images** — enhances local contrast without blowing out bright areas |
+| `sharpened` | Unsharp mask | Sharpens edges for better visibility |
+
+> **Where are these stored?** → Each processed image is saved as a `.png` in `static/uploads/{session_id}/` (e.g., `clahe.png`, `gaussian_blur.png`).
+
+The **CLAHE-enhanced** version is the one passed forward to segmentation and feature extraction — it provides the best contrast for analysis.
+
+---
+
+### Step 2: Segmentation ([segment.py](file:///d:/Desktop/image_analysis/segmentation/segment.py))
+
+**Purpose**: Identify and outline regions of interest (lung fields, tumors, etc.)
+
+The `segment_pipeline()` runs **7 different segmentation methods**:
+
+| Method | How It Works |
+|---|---|
+| `binary_threshold` | Simple cutoff at pixel value 127 |
+| `otsu_threshold` | Automatically finds the best threshold to separate foreground/background |
+| `adaptive_threshold` | Different thresholds for different regions of the image |
+| `canny_edges` | Detects edges (boundaries between regions) |
+| `sobel_edges` | Gradient-based edge detection |
+| `morphological` | Cleans up Otsu result: opening (remove small noise) + closing (fill gaps) |
+| `watershed` | Advanced: treats the image like a topographic map and "floods" from markers to find region boundaries |
+
+**ROI Detection** ([detect_roi](file:///d:/Desktop/image_analysis/segmentation/segment.py#L112-L149)):
+- Applies CLAHE + Otsu to get a clean binary image
+- Finds all contours and picks the **largest** one
+- Draws a green bounding rectangle + red contour outline
+- Returns `roi_info` dict with `x, y, w, h, area, perimeter`
+
+> **Where stored?** → Each result saved as `seg_*.png` in the session folder (e.g., `seg_otsu_threshold.png`)
+
+---
+
+### Step 3: Feature Extraction ([feature_extractor.py](file:///d:/Desktop/image_analysis/models/feature_extractor.py))
+
+**Purpose**: Convert the image into **numbers** that describe its properties.
+
+`extract_all_features()` computes 3 groups of features:
+
+#### GLCM Texture Features (10 values)
+The [Gray-Level Co-occurrence Matrix](file:///d:/Desktop/image_analysis/models/feature_extractor.py#L11-L36) measures how often pairs of pixel values appear next to each other:
+- **Contrast**: How much local intensity variation exists (high = lots of edges/texture)
+- **Dissimilarity**: How different neighboring pixels are
+- **Homogeneity**: How uniform the image is (opposite of contrast)
+- **Energy**: How repetitive/orderly the texture is
+- **Correlation**: How linearly related neighboring pixels are
+
+Each is computed at 2 distances × 4 angles, then mean/std aggregated.
+
+#### Shape Features (7 values)
+From the [largest contour](file:///d:/Desktop/image_analysis/models/feature_extractor.py#L39-L79) found via Otsu thresholding:
+- **Area, Perimeter**: Size of the detected region
+- **Circularity**: How round the region is (1.0 = perfect circle)
+- **Aspect Ratio**: Width / Height of bounding box
+- **Solidity**: Area / Convex Hull Area (how "filled in" the shape is)
+- **Extent**: Area / Bounding Box Area
+
+#### Intensity Features (8 values)
+[Statistical properties](file:///d:/Desktop/image_analysis/models/feature_extractor.py#L82-L111) of pixel brightness:
+- **Mean, Std, Min, Max, Median**: Basic statistics
+- **Skewness**: Whether brightness is skewed left or right
+- **Kurtosis**: How "peaky" the brightness distribution is
+- **Entropy**: How "random" the pixel values are (high entropy = diverse values)
+
+> These features are displayed in the results page and included in the PDF report. They're also used for the **fallback heuristic prediction** when no trained model is available.
+
+---
+
+### Step 4: Heatmap ([visualization.py](file:///d:/Desktop/image_analysis/utils/visualization.py#L118-L135))
+
+A **JET colormap overlay** on the CLAHE-enhanced image:
+- Blue = low intensity areas
+- Red = high intensity areas
+- Blended 50/50 with the original grayscale
+
+Saved as `heatmap.png` in the session folder.
+
+---
+
+### Step 5: Classification
+
+**Two paths depending on whether trained models exist:**
+
+#### Path A: Trained Model Available
+If `chest_xray_model.pth` or `brain_mri_model.pth` exists in `models/pretrained/`:
+
+1. Load the original uploaded image
+2. Apply the appropriate transform (resize, normalize)
+3. Run through the CNN → get softmax probabilities
+4. Return `{class: "NORMAL"/"PNEUMONIA", confidence: 0.95, probabilities: {...}}`
+
+#### Path B: No Model — Heuristic Fallback
+The [generate_analysis_based_prediction](file:///d:/Desktop/image_analysis/app.py#L246-L306) function uses the extracted features to make a simple rule-based guess:
+
+```
+anomaly_score = 0
+if glcm_contrast > 100:  score += 0.2    ← lots of texture variation
+if intensity_std > 60:   score += 0.15   ← high brightness variation
+if intensity_entropy > 6.5: score += 0.1 ← diverse pixel values
+if ROI area > 5000:      score += 0.15   ← large detected region
+
+if score > 0.4 → "ABNORMAL"
+else → "NORMAL"
+```
+
+> [!NOTE]
+> This heuristic is just a fallback. The actual CNN models give much better results, but they need to be trained first by running `train.py`.
+
+---
+
+### Step 6: PDF Report ([report_generator.py](file:///d:/Desktop/image_analysis/utils/report_generator.py))
+
+Uses **ReportLab** to generate a professional PDF containing:
+- Header with scan type and timestamp
+- Classification result (color-coded green/red)
+- Probability table
+- Original, enhanced, segmented, and heatmap images
+- Histogram
+- ROI information table
+- All extracted features grouped by category (Texture, Shape, Intensity)
+- Clinical notes disclaimer
+
+Saved to `static/reports/Medical_Report_{scan_type}_{session_id}.pdf`
+
+---
+
+## Summary: What Happens When You Upload an Image
+
+```mermaid
+sequenceDiagram
+    participant U as User (Browser)
+    participant F as Flask (app.py)
+    participant P as preprocess.py
+    participant S as segment.py
+    participant FE as feature_extractor.py
+    participant V as visualization.py
+    participant C as classifier.py
+    participant R as report_generator.py
+
+    U->>F: Upload X-ray + select "Chest X-ray"
+    F->>F: Save to static/uploads/abc123/original.jpg
+    F->>P: preprocess_pipeline(original.jpg)
+    P-->>F: {grayscale, blur, clahe, sharpened, ...}
+    F->>F: Save all preprocessed images as PNGs
+    F->>S: segment_pipeline(clahe_image)
+    S-->>F: {otsu, canny, watershed, roi_info, ...}
+    F->>F: Save all segmentation images
+    F->>FE: extract_all_features(clahe_image)
+    FE-->>F: {glcm_contrast: 85.3, shape_area: 12400, ...}
+    F->>V: save_histogram, save_radar_chart, generate_heatmap
+    F->>C: predict_chest_xray(model, original.jpg)
+    C-->>F: {class: "NORMAL", confidence: 0.92}
+    F->>R: create_medical_report(all data)
+    R-->>F: Medical_Report_chest_xray_abc123.pdf
+    F-->>U: Render results.html with all images + data
+```
